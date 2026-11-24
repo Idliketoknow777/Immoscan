@@ -31,6 +31,11 @@
   François n'a pas appuyé sur « Vu » (ou choisi un autre statut), peu importe le nombre de jours. Avant : seulement
   le jour de l'analyse. Le statut vit dans Radar_Saisies (colonne etape_entonnoir), donc sur tous ses appareils.
   Sous le filtre « nouvelles » : bouton « Tout marquer comme vu » (deux touchers, une seule écriture groupée).
+  Écartées et archivées (bêta 0.29, décisions de François du 24 nov. 2026) : une fiche au statut « Écarté » quitte
+  les actives pour la pastille « écartées » ; elle revient d'elle-même dans les actives (étiquette) si son prix baisse
+  APRÈS l'écartement (date du statut : colonne F « etape_le » de Radar_Saisies ; une fiche écartée avant la 0.29 n'a
+  pas de date et ne revient pas). Pastille « archivées » = retirées de Centris + statut « Archivé » (choisi par
+  François). Une archivée n'est jamais « nouvelle », n'a pas de bouton « Vu », et son menu affiche « Archivé ».
   Santé de la chaîne (bêta 0.27, demande de François du 18 nov. 2026) : dans le panneau de la collecte, juste
   au-dessus de « Passages de la collecte », un bandeau compact de 6 cases (Réglages, Messager, Départ, Collecte,
   Centris, Analyse) en vert / orange / rouge / gris. Un toucher l'agrandit : chaque maillon montre ce qui s'est
@@ -190,7 +195,7 @@ h1 .inv{font-size:11px;font-weight:600;color:var(--acc);margin-left:4px;vertical
 <body>
 <header>
  <div class="top">
-  <div><h1>Radar immobilier<span class="lg"> — Portail</span><span class="ver" title="Version de cette page">bêta 0.28</span><span class="inv" hidden>(invité)</span></h1><div class="sub" id="sous-titre">Connexion requise</div></div>
+  <div><h1>Radar immobilier<span class="lg"> — Portail</span><span class="ver" title="Version de cette page">bêta 0.29</span><span class="inv" hidden>(invité)</span></h1><div class="sub" id="sous-titre">Connexion requise</div></div>
   <button class="etat" id="etat" type="button" hidden></button>
  </div>
  <div class="barre" id="barre" hidden>
@@ -491,11 +496,21 @@ if (!INVITE) { try { secteursChoisis = new Set(JSON.parse(localStorage.getItem(C
 const statutDe = (id) => { const s = saisies[id]; return s && s.etape && s.etape !== ETAPES[0] ? s.etape : ""; };
 const estNouvelle = (i) => (!INVITE && notesEtat === "pret") ? !statutDe(String(i.id || "")) : i.date_analyse === aujourdhui();
 const cssEsc = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s);
+// Écartées et archivées (bêta 0.29) : voir l'en-tête du fichier.
+const ECARTE = "Écarté", ARCHIVE = "Archivé";
+const estArchivee = (i, w) => w.retiree || statutDe(String(i.id || "")) === ARCHIVE;
+const baisseDepuisEcart = (i, w) => {
+  const s = saisies[String(i.id || "")];
+  return !!(s && s.etape === ECARTE && s.etapeLe && w.variation < 0 && w.dateVariation && String(w.dateVariation).slice(0, 10) > String(s.etapeLe).slice(0, 10));
+};
+const estEcartee = (i, w) => !estArchivee(i, w) && statutDe(String(i.id || "")) === ECARTE && !baisseDepuisEcart(i, w);
+const enLice = (i, w) => !estArchivee(i, w) && !estEcartee(i, w);
 const FILTRES = [
-  ["actives", "actives", "active", (i, w) => !w.retiree],
-  ["nouvelles", "nouvelles", "nouvelle", (i, w) => !w.retiree && estNouvelle(i)],
-  ["baisses", "baisses", "baisse", (i, w) => !w.retiree && w.variation < 0],
-  ["archives", "archivées", "archivée", (i, w) => w.retiree],
+  ["actives", "actives", "active", (i, w) => enLice(i, w)],
+  ["nouvelles", "nouvelles", "nouvelle", (i, w) => enLice(i, w) && estNouvelle(i)],
+  ["baisses", "baisses", "baisse", (i, w) => enLice(i, w) && w.variation < 0],
+  ["ecartees", "écartées", "écartée", (i, w) => estEcartee(i, w)],
+  ["archives", "archivées", "archivée", (i, w) => estArchivee(i, w)],
 ];
 const duSecteur = (i) => !secteursChoisis.size || secteursChoisis.has(i.secteur);
 
@@ -604,7 +619,8 @@ function carte(im) {
                dateCourte(im.date_analyse)].filter(Boolean).join(" · ");
   // État de l'annonce : étiquettes, et variation de prix logée dans la case du prix demandé.
   const etiq = [w.retiree ? "Retirée de Centris" + (w.retireeLe ? " le " + dateCourte(w.retireeLe) : "") : "",
-                w.promesse ? "Promesse d'achat conditionnelle" : ""].filter(Boolean);
+                w.promesse ? "Promesse d'achat conditionnelle" : "",
+                !INVITE && baisseDepuisEcart(im, w) ? "Écartée — prix baissé depuis" : ""].filter(Boolean);
   const varPrix = w.variation
     ? `<div class="var${w.variation > 0 ? " h" : ""}">${w.variation < 0 ? "Baisse" : "Hausse"} de ${$$(Math.abs(w.variation))}${w.dateVariation ? `<small>${dateCourte(w.dateVariation)}</small>` : ""}</div>` : "";
   const avant = w.variation && estNb(w.prixInitial) && w.prixInitial !== w.prix ? `<div class="av">${$$(w.prixInitial)}</div>` : "";
@@ -672,7 +688,7 @@ let saisies = {};
 // renommée ou déplacée. Colonnes : id | adresse | note | modifie_le | etape_entonnoir (réservée, non affichée).
 // Rien ne se perd : chaque frappe est gardée dans le navigateur (brouillon) tant que Google n'a pas confirmé ;
 // si la note a été changée sur un autre appareil entre-temps, les deux textes sont gardés bout à bout.
-const NOM_SAISIES = "Radar_Saisies", ENTETE_SAISIES = ["id", "adresse", "note", "modifie_le", "etape_entonnoir"];
+const NOM_SAISIES = "Radar_Saisies", ENTETE_SAISIES = ["id", "adresse", "note", "modifie_le", "etape_entonnoir", "etape_le"];
 const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets/", CLE_BROUILLONS = "radar_brouillons";
 const DELAI_NOTE = 1500;
 // notesEtat : attente | pret | sans-droit | api-fermee | erreur
@@ -725,16 +741,19 @@ function assurerFeuille() {
   return creationFeuille;
 }
 async function lireFeuille() {
-  const v = await appelGoogle(SHEETS + feuilleId + "/values/A:E?majorDimension=ROWS");
+  const v = await appelGoogle(SHEETS + feuilleId + "/values/A:F?majorDimension=ROWS");
   const lignes = v.values || [];
   if (!lignes.length || String(lignes[0][0] || "") !== "id") {
-    if (!lignes.length) await appelGoogle(SHEETS + feuilleId + "/values/A1:E1?valueInputOption=RAW", {method: "PUT", body: {values: [ENTETE_SAISIES]}});
+    if (!lignes.length) await appelGoogle(SHEETS + feuilleId + "/values/A1:F1?valueInputOption=RAW", {method: "PUT", body: {values: [ENTETE_SAISIES]}});
+  } else if (String(lignes[0][5] || "") !== "etape_le") {
+    // Feuille d'avant la bêta 0.29 : on ajoute le titre de la colonne F (date du statut), une seule fois.
+    await appelGoogle(SHEETS + feuilleId + "/values/F1?valueInputOption=RAW", {method: "PUT", body: {values: [["etape_le"]]}});
   }
   return lignes;
 }
 const versSaisies = (lignes) => {
   const s = {};
-  lignes.forEach((l, i) => { const id = String(l[0] || ""); if (id && !(i === 0 && id === "id")) s[id] = {note: String(l[2] || ""), modifie: String(l[3] || ""), etape: String(l[4] || ""), ligne: i + 1}; });
+  lignes.forEach((l, i) => { const id = String(l[0] || ""); if (id && !(i === 0 && id === "id")) s[id] = {note: String(l[2] || ""), modifie: String(l[3] || ""), etape: String(l[4] || ""), etapeLe: String(l[5] || ""), ligne: i + 1}; });
   return s;
 };
 
@@ -747,7 +766,7 @@ async function chargerNotes() {
     // On ne touche pas à une note en cours de frappe.
     Object.keys(saisies).forEach((id) => { if (noteSale[id]) lues[id] = Object.assign({}, lues[id], {note: saisies[id].note, base: saisies[id].base, modifie: lues[id] ? lues[id].modifie : ""}); });
     // Ni à un statut choisi qui n'est pas encore confirmé par Google.
-    Object.keys(etapeSale).forEach((id) => { lues[id] = Object.assign({note: "", modifie: "", etape: ""}, lues[id], {etape: saisies[id] ? saisies[id].etape : ""}); });
+    Object.keys(etapeSale).forEach((id) => { lues[id] = Object.assign({note: "", modifie: "", etape: ""}, lues[id], {etape: saisies[id] ? saisies[id].etape : "", etapeLe: saisies[id] ? saisies[id].etapeLe : ""}); });
     saisies = lues;
     notesEtat = "pret";
     // Brouillons restés dans ce navigateur (page fermée avant la confirmation de Google) : on les reprend.
@@ -829,32 +848,34 @@ async function ecrireNote(id) {
 // Un statut déjà enregistré qui ne serait plus dans la liste reste affiché tel quel.
 // LISTE PROVISOIRE (9 oct. 2026) : François ne l'aime pas telle quelle ; elle est là pour voir la pastille
 // fonctionner. À REVOIR ET COMPLÉTER AVEC LUI APRÈS LA V1 (voir le plan directeur, §8, CRM / entonnoir).
-const ETAPES = ["Nouveau", "Vu", "À analyser", "Chiffres à confirmer", "Questions au courtier", "Offre à déposer", "PA acceptée", "Écarté"];
+const ETAPES = ["Nouveau", "Vu", "À analyser", "Chiffres à confirmer", "Questions au courtier", "Offre à déposer", "PA acceptée", "Écarté", "Archivé"];
 const etapeSale = {};
 function blocEtape(im) {
   const id = String(im.id || ""); if (!id) return "";
-  return `<select class="etape neuf" data-etape="${esc(id)}" aria-label="Statut de l'immeuble" disabled>`
+  return `<select class="etape neuf" data-etape="${esc(id)}"${vue(im).retiree ? ' data-retiree="1"' : ""} aria-label="Statut de l'immeuble" disabled>`
     + ETAPES.map((e, i) => `<option value="${i ? esc(e) : ""}">${esc(e)}</option>`).join("") + "</select>";
 }
 function blocVu(im) {
-  const id = String(im.id || ""); if (!id) return "";
+  const id = String(im.id || ""); if (!id || vue(im).retiree) return "";
   return `<button class="btn vu" type="button" data-vu="${esc(id)}" title="Marquer cette annonce comme vue" hidden>✓ Vu</button>`;
 }
 function majEtapes() {
   const pret = notesEtat === "pret";
   document.querySelectorAll("button[data-vu]").forEach((b) => { b.hidden = !pret || !!statutDe(b.dataset.vu); });
   document.querySelectorAll("select[data-etape]").forEach((sel) => {
-    const s = saisies[sel.dataset.etape], v = s && s.etape && s.etape !== ETAPES[0] ? s.etape : "";
+    const s = saisies[sel.dataset.etape];
+    let v = s && s.etape && s.etape !== ETAPES[0] ? s.etape : "";
+    if (!v && sel.dataset.retiree) v = ARCHIVE;   // retirée de Centris : jamais « Nouveau »
     if (v && ![...sel.options].some((o) => o.value === v)) sel.add(new Option(v, v));
     if (sel.value !== v) sel.value = v;
     sel.disabled = !pret;
-    sel.className = "etape" + (v === "" ? " neuf" : v === "Écarté" ? " ecarte" : "");
+    sel.className = "etape" + (v === "" ? " neuf" : (v === ECARTE || v === ARCHIVE) ? " ecarte" : "");
     sel.title = pret ? "Changer le statut" : "Statut indisponible pour l'instant";
   });
 }
 function choisirEtape(id, v) {
   const s = saisies[id] || (saisies[id] = {note: "", modifie: "", etape: ""});
-  s.etape = v; etapeSale[id] = true; majEtapes();
+  s.etape = v; s.etapeLe = new Date().toISOString(); etapeSale[id] = true; majEtapes();
   fileNotes = fileNotes.then(() => ecrireEtape(id)).catch(() => {});
   apresStatut(id);
 }
@@ -863,8 +884,9 @@ function choisirEtape(id, v) {
 function apresStatut(id) {
   if (!donnees) return;
   majPuces();
-  if (filtre !== "nouvelles") return;
-  if (statutDe(id)) { const b = document.querySelector('button[data-vu="' + cssEsc(id) + '"]'), c = b && b.closest(".carte"); if (c) c.remove(); }
+  const im = (donnees.immeubles || []).find((x) => String(x.id || "") === id);
+  const test = (FILTRES.find((f) => f[0] === filtre) || FILTRES[0])[3];
+  if (im && !test(im, vue(im))) { const sel = document.querySelector('select[data-etape="' + cssEsc(id) + '"]'), c = sel && sel.closest(".carte"); if (c) c.remove(); }
   const n = $("grille").querySelectorAll(".carte").length;
   majSousTitre(n); majBandeVu(n);
   if (!n) message("Aucun immeuble pour ce filtre.");
@@ -881,7 +903,7 @@ function toutMarquerVu() {
     lotVuMinut = setTimeout(() => majBandeVu($("grille").querySelectorAll(".carte").length), 6000);
     return;
   }
-  ids.forEach((id) => { const s = saisies[id] || (saisies[id] = {note: "", modifie: "", etape: ""}); s.etape = ETAPES[1]; etapeSale[id] = true; });
+  ids.forEach((id) => { const s = saisies[id] || (saisies[id] = {note: "", modifie: "", etape: ""}); s.etape = ETAPES[1]; s.etapeLe = new Date().toISOString(); etapeSale[id] = true; });
   fileNotes = fileNotes.then(() => ecrireEtapesLot(ids)).catch(() => {});
   afficherCartes();
 }
@@ -889,18 +911,18 @@ function toutMarquerVu() {
 async function ecrireEtapesLot(ids) {
   const reste = ids.filter((id) => etapeSale[id] && saisies[id]);
   if (!reste.length || notesEtat !== "pret") return;
-  const voulu = {}; reste.forEach((id) => { voulu[id] = saisies[id].etape; });
+  const voulu = {}, quand = {}; reste.forEach((id) => { voulu[id] = saisies[id].etape; quand[id] = saisies[id].etapeLe || new Date().toISOString(); });
   try {
     await assurerFeuille();
     const lignes = await lireFeuille();
     const rang = {}; lignes.forEach((l, i) => { const id = String(l[0] || ""); if (id && !(id in rang)) rang[id] = i + 1; });
     const maj = [], ajout = [];
     reste.forEach((id) => {
-      if (rang[id]) maj.push({range: "E" + rang[id], values: [[voulu[id]]]});
-      else { const im = (donnees.immeubles || []).find((x) => x.id === id) || {}; ajout.push([id, String(im.adresse || ""), "", "", voulu[id]]); }
+      if (rang[id]) maj.push({range: "E" + rang[id] + ":F" + rang[id], values: [[voulu[id], quand[id]]]});
+      else { const im = (donnees.immeubles || []).find((x) => x.id === id) || {}; ajout.push([id, String(im.adresse || ""), "", "", voulu[id], quand[id]]); }
     });
     if (maj.length) await appelGoogle(SHEETS + feuilleId + "/values:batchUpdate", {method: "POST", body: {valueInputOption: "RAW", data: maj}});
-    if (ajout.length) await appelGoogle(SHEETS + feuilleId + "/values/A:E:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS", {method: "POST", body: {values: ajout}});
+    if (ajout.length) await appelGoogle(SHEETS + feuilleId + "/values/A:F:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS", {method: "POST", body: {values: ajout}});
     // Un statut a pu être rechangé pendant l'écriture : celui-là repart seul pour un tour.
     reste.forEach((id) => { if (saisies[id] && saisies[id].etape !== voulu[id]) fileNotes = fileNotes.then(() => ecrireEtape(id)).catch(() => {}); else delete etapeSale[id]; });
   } catch (e) {
@@ -911,17 +933,17 @@ async function ecrireEtapesLot(ids) {
 }
 async function ecrireEtape(id) {
   if (!etapeSale[id] || notesEtat !== "pret") return;
-  const v = saisies[id].etape;
+  const v = saisies[id].etape, q = saisies[id].etapeLe || new Date().toISOString();
   try {
     await assurerFeuille();
     const lignes = await lireFeuille();
     let n = -1;
     for (let i = 0; i < lignes.length; i++) if (String(lignes[i][0] || "") === id) { n = i + 1; break; }
     if (n > 0) {
-      await appelGoogle(SHEETS + feuilleId + "/values/" + encodeURIComponent("E" + n) + "?valueInputOption=RAW", {method: "PUT", body: {values: [[v]]}});
+      await appelGoogle(SHEETS + feuilleId + "/values/" + encodeURIComponent("E" + n + ":F" + n) + "?valueInputOption=RAW", {method: "PUT", body: {values: [[v, q]]}});
     } else {
       const im = (donnees.immeubles || []).find((x) => x.id === id) || {};
-      await appelGoogle(SHEETS + feuilleId + "/values/A:E:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS", {method: "POST", body: {values: [[id, String(im.adresse || ""), "", "", v]]}});
+      await appelGoogle(SHEETS + feuilleId + "/values/A:F:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS", {method: "POST", body: {values: [[id, String(im.adresse || ""), "", "", v, q]]}});
     }
     if (saisies[id] && saisies[id].etape !== v) fileNotes = fileNotes.then(() => ecrireEtape(id)).catch(() => {});
     else delete etapeSale[id];
