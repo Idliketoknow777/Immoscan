@@ -31,6 +31,12 @@
   François n'a pas appuyé sur « Vu » (ou choisi un autre statut), peu importe le nombre de jours. Avant : seulement
   le jour de l'analyse. Le statut vit dans Radar_Saisies (colonne etape_entonnoir), donc sur tous ses appareils.
   Sous le filtre « nouvelles » : bouton « Tout marquer comme vu » (deux touchers, une seule écriture groupée).
+  Déboursé et gain par $ engagé (bêta 0.30, décisions de François des 18 et 24 nov. 2026) : sous les écarts, la
+  ligne « Déboursé total » du Cruncher (ligne 110 : A = H, B = N, C = T) calculée avec le prix à payer = PRIX
+  DEMANDÉ (prudent) ; verte si négative (retrait d'équité). Vient de donnees.json → debourse_prix_demande {prix, A,
+  B, C} (machine, passe 1 ; rattrapage du 24 nov. pour les anciens). Si le prix a changé depuis le calcul, la ligne
+  dit à quel prix elle a été calculée. Tri par défaut « gain par $ engagé » = écart C ÷ (prix demandé + travaux C,
+  T101 du Cruncher) ; « écart C » reste au menu, plus « déboursé C (retrait d'abord) ».
   Écartées et archivées (bêta 0.29, décisions de François du 24 nov. 2026) : une fiche au statut « Écarté » quitte
   les actives pour la pastille « écartées » ; elle revient d'elle-même dans les actives (étiquette) si son prix baisse
   APRÈS l'écartement (date du statut : colonne F « etape_le » de Radar_Saisies ; une fiche écartée avant la 0.29 n'a
@@ -107,7 +113,10 @@ table.abc{width:100%;border-collapse:separate;border-spacing:4px 0;table-layout:
 .abc .ec td{padding:6px 2px;border-radius:8px}
 .abc .ec .l{display:block;font-size:10.5px;color:var(--mute);white-space:normal;line-height:1.2}
 .abc .ec b{font-size:15px}
-.pos{background:var(--posbg)}.pos b{color:var(--pos)}.neg{background:var(--negbg)}.neg b{color:var(--neg)}
+.pos{background:var(--posbg)}.pos b{color:var(--pos)}
+.abc .dt td{font-size:10.5px;color:var(--mute);text-align:left;white-space:normal;padding:8px 2px 2px}
+.abc .deb td{padding:5px 2px;border-radius:8px;font-weight:650;font-size:13.5px}
+.abc .deb td.vert{background:var(--posbg);color:var(--pos)}.neg{background:var(--negbg)}.neg b{color:var(--neg)}
 ul.mf{margin:0;padding-left:18px;font-size:13px}ul.mf li{margin:2px 0}
 .chk{display:inline-block;width:15px;height:15px;border:1.5px solid var(--mute);border-radius:4px;vertical-align:-2px;margin-left:4px;opacity:.6}
 .bas{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -195,12 +204,14 @@ h1 .inv{font-size:11px;font-weight:600;color:var(--acc);margin-left:4px;vertical
 <body>
 <header>
  <div class="top">
-  <div><h1>Radar immobilier<span class="lg"> — Portail</span><span class="ver" title="Version de cette page">bêta 0.29</span><span class="inv" hidden>(invité)</span></h1><div class="sub" id="sous-titre">Connexion requise</div></div>
+  <div><h1>Radar immobilier<span class="lg"> — Portail</span><span class="ver" title="Version de cette page">bêta 0.30</span><span class="inv" hidden>(invité)</span></h1><div class="sub" id="sous-titre">Connexion requise</div></div>
   <button class="etat" id="etat" type="button" hidden></button>
  </div>
  <div class="barre" id="barre" hidden>
   <select id="tri" aria-label="Trier">
-   <option value="ecartC">Trier : écart C ↓ (potentiel)</option>
+   <option value="gain">Trier : gain par $ engagé ↓</option>
+   <option value="ecartC">Écart C ↓ (potentiel)</option>
+   <option value="debourse">Déboursé C ↑ (retrait d'équité d'abord)</option>
    <option value="ecartA">Écart A ↓ (plus petit écart à négocier)</option>
    <option value="ppp">Prix par porte ↑ (le moins cher d'abord)</option>
    <option value="mrbA">MRB ↑ (actuel, le plus bas d'abord)</option>
@@ -277,6 +288,7 @@ const $$ = (v) => estNb(v) ? nbFr.format(v) + " $" : "—";
 const $mille = (v) => estNb(v) ? nbFr.format(Math.round(v / 1000) * 1000) + " $" : "—";
 const signe$ = (v) => estNb(v) ? (v >= 0 ? "+" : "−") + nbFr.format(Math.abs(Math.round(v / 1000) * 1000)) + " $" : "—";
 const pct = (v) => estNb(v) ? nb1.format(v * 100) + " %" : "—";
+const nb2 = new Intl.NumberFormat("fr-CA", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const dateCourte = (iso) => {
   if (!iso) return "—";
@@ -482,6 +494,10 @@ function vue(im) {
     variation: v, prixInitial: m.prix_initial, dateVariation: v && h.length ? h[h.length - 1].date : null,
     retiree: m.statut === "retiree", retireeLe: m.retiree_le,
     promesse: m.statut === "promesse_conditionnelle" || m.promesse_conditionnelle === true,
+    // Bêta 0.30 : gain par $ engagé = écart C ÷ (prix demandé + travaux C) ; déboursés au prix demandé.
+    gain: (estNb(ecSur("C")) && estNb(p) && p > 0) ? ecSur("C") / (p + (estNb((im.travaux || {}).C) ? im.travaux.C : 0)) : null,
+    deb: im.debourse_prix_demande && typeof im.debourse_prix_demande === "object" ? im.debourse_prix_demande : null,
+    debC: im.debourse_prix_demande && estNb(im.debourse_prix_demande.C) ? im.debourse_prix_demande.C : null,
   };
 }
 
@@ -537,7 +553,7 @@ function ouvrirSecteurs(ouvert) {
 function choisirFiltre(f) {
   const tri = $("tri"), optRetire = tri.querySelector('option[value="retire"]');
   if (f === "archives" && filtre !== "archives") { triAvantArchives = tri.value; optRetire.hidden = false; tri.value = "retire"; }
-  if (f !== "archives" && filtre === "archives") { optRetire.hidden = true; tri.value = triAvantArchives || "ecartC"; }
+  if (f !== "archives" && filtre === "archives") { optRetire.hidden = true; tri.value = triAvantArchives || "gain"; }
   filtre = f;
   afficherCartes();
 }
@@ -549,13 +565,14 @@ function trier(ims) {
   const croissant = (cle) => (a, b) => bas(w(a)[cle]) - bas(w(b)[cle]) || (w(a)[cle] ?? 0) - (w(b)[cle] ?? 0) || recent(a, b);
   const decroissant = (cle) => (a, b) => bas(w(a)[cle]) - bas(w(b)[cle]) || (w(b)[cle] ?? 0) - (w(a)[cle] ?? 0) || recent(a, b);
   const cles = {
+    gain: decroissant("gain"), debourse: croissant("debC"),
     ecartC: decroissant("ecC"), ecartA: decroissant("ecA"),
     ppp: croissant("ppp"), mrbA: croissant("mrbA"), mrbC: croissant("mrbC"),
     baisse: (a, b) => w(a).variation - w(b).variation || recent(a, b),
     retire: (a, b) => String(w(b).retireeLe || "").localeCompare(String(w(a).retireeLe || "")) || recent(a, b),
     recent,
   };
-  return [...ims].sort(cles[t] || cles.ecartC);
+  return [...ims].sort(cles[t] || cles.gain);
 }
 
 // Pastilles : le compte de chaque filtre, pour les secteurs cochés.
@@ -610,6 +627,17 @@ function ligneLoyer(lo) {
   return h;
 }
 
+// Ligne « Déboursé total » (bêta 0.30) : argent qui reste dans le projet à la fin de chaque portrait, au prix
+// demandé. Négatif = retrait d'équité : case verte. Positif : couleur normale (décision de François).
+function ligneDebourse(w) {
+  const d = w.deb; if (!d || !["A", "B", "C"].some((x) => estNb(d[x]))) return "";
+  const prixAutre = estNb(d.prix) && estNb(w.prix) && Math.abs(d.prix - w.prix) >= 1;
+  const titre = "Déboursé total au prix demandé" + (prixAutre ? " de " + $$(d.prix) + " (avant le prix actuel)" : "")
+    + (estNb(w.gain) ? " · gain par $ engagé : " + nb2.format(w.gain) + " $" : "");
+  return `<tr class="dt"><td colspan="3">${esc(titre)}</td></tr><tr class="deb">${["A", "B", "C"].map((x) =>
+    `<td class="${estNb(d[x]) && d[x] < 0 ? "vert" : ""}">${signe$(d[x])}</td>`).join("")}</tr>`;
+}
+
 function carte(im) {
   const w = vue(im), ve = im.valeur_economique || {}, ec = {A: w.ecA, C: w.ecC}, mrb = {A: w.mrbA, C: w.mrbC};
   const adresse = String(im.adresse || "Adresse inconnue");
@@ -654,6 +682,7 @@ function carte(im) {
    <tr><th>A · actuel</th><th>B · converti</th><th>C · final</th></tr>
    <tr class="val"><td>${$mille(ve.A)}</td><td>${$mille(ve.B)}</td><td>${$mille(ve.C)}</td></tr>
    <tr class="ec">${ecCase(ec.A, INVITE ? "Écart A avec le prix demandé" : "Écart A – à négocier")}<td></td>${ecCase(ec.C, INVITE ? "Écart C avec le prix demandé" : "Écart C – potentiel")}</tr>
+   ${ligneDebourse(w)}
   </table>
   ${mf.length ? `<ul class="mf">${mf.map((l) => `<li>${l}</li>`).join("")}</ul>` : ""}
   ${INVITE ? (im.note_partagee ? `<div class="note-inv"><b>Note de François</b>${esc(im.note_partagee)}</div>` : "") : blocNotes(im)}
