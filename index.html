@@ -1021,7 +1021,7 @@ async function handleEvalWeb(id){
   if(!parsed){showToast('Adresse non reconnue — vérifiez le format');return;}
   showToast('Recherche évaluation foncière…');
   try{
-    const r=await fetch(EVALWEB_WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(parsed)});
+    const r=await fetch(EVALWEB_WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...parsed,lat:p.lat,lng:p.lng})});
     const data=await r.json();
     if(!r.ok||data.error) throw new Error(data.error||'Erreur');
     updateProsp(id,{evalwebResult:data,checks:{...p.checks,evalweb:true}});
@@ -1049,6 +1049,7 @@ function evalDetailHtml(p){
   <h3>Identification</h3><table>
     ${row('Valeur au rôle'+(r.anneeRole?' '+r.anneeRole:''),money(r.valeurRole))}
     ${row('N° de compte foncier',r.noCompte)}
+    ${row('N° de lot',r.noLot||(r.noLot===undefined?'— (Actualiser)':null))}
     ${row('Matricule',r.matricule)}
     ${row('Utilisation',r.usage)}
     ${row('Catégorie',r.categorie)}
@@ -1062,7 +1063,7 @@ function evalDetailHtml(p){
   </table>
   ${hist.length?`<h3>Valeur au rôle par année</h3><table>${histRows}</table>`:''}
   ${taxRows?`<h3>Taxes municipales ${r.taxesAnnee||''}</h3><table>${taxRows}<tr class="t"><td class="l">Total</td><td class="v">${money(r.taxesTotal)}</td></tr></table>`:''}
-  <div class="src">Source : données ouvertes de la Ville de Montréal (rôle d'évaluation et imposition). Propriétaire, n° de lot et répartition terrain/bâtiment : non publiés en données ouvertes.</div>`;
+  <div class="src">Source : données ouvertes de la Ville de Montréal (rôle d'évaluation et imposition). N° de lot : cadastre rénové (carte de la Ville). Propriétaire, date d'inscription et répartition terrain/bâtiment : non publiés en données ouvertes.</div>`;
 }
 const EVAL_CSS=`h2{font-size:16px;margin:0 0 4px}h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:16px 0 4px;opacity:.7}
 .addr{font-size:12px;opacity:.7;margin-bottom:4px}table{width:100%;border-collapse:collapse}
