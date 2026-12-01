@@ -1134,7 +1134,6 @@ function evalDetailHtml(p){
   const hist=(r.historique||[]);
   const histRows=hist.map((h,i)=>{const prev=hist[i+1];const pct=prev&&prev.valeur?((h.valeur-prev.valeur)/prev.valeur*100):null;
     return `<tr><td class="l">${h.annee}</td><td class="v">${money(h.valeur)}${pct==null?'':` <span class="d">${pct>=0?'+':''}${pct.toFixed(1)} %</span>`}</td></tr>`}).join('');
-  const taxRows=(r.taxesDetail||[]).map(t=>`<tr><td class="l">${esc(t.libelle.toLowerCase())}</td><td class="v">${money(t.montant)}</td></tr>`).join('');
   return `
   <h2>🏛️ Évaluation foncière</h2>
   <div class="addr">${esc(p.address||p.title||'')}</div>
@@ -1154,7 +1153,7 @@ function evalDetailHtml(p){
     ${row('Aire du bâtiment',num(r.superficieBatiment)?num(r.superficieBatiment)+' m²':null)}
   </table>
   ${hist.length?`<h3>Valeur au rôle par année</h3><table>${histRows}</table>`:''}
-  ${taxRows?`<h3>Taxes municipales ${r.taxesAnnee||''}</h3><table>${taxRows}<tr class="t"><td class="l">Total</td><td class="v">${money(r.taxesTotal)}</td></tr></table>`:''}
+  ${r.taxesTotal!=null?`<table><tr class="t"><td class="l">Taxes municipales ${r.taxesAnnee||''}</td><td class="v">${money(r.taxesTotal)}</td></tr></table>`:''}
   ${potentielHtml(p)}
   <div class="src">Source : données ouvertes de la Ville de Montréal (rôle d'évaluation et imposition). N° de lot : cadastre rénové (carte de la Ville). Propriétaire, date d'inscription et répartition terrain/bâtiment : non publiés en données ouvertes.</div>`;
 }
