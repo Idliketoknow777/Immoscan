@@ -204,11 +204,11 @@ h1 .inv{font-size:11px;font-weight:600;color:var(--acc);margin-left:4px;vertical
 <body>
 <header>
  <div class="top">
-  <div><h1>Radar immobilier<span class="lg"> — Portail</span><span class="ver" title="Version de cette page">bêta 0.30</span><span class="inv" hidden>(invité)</span></h1><div class="sub" id="sous-titre">Connexion requise</div></div>
+  <div><h1>Radar immobilier<span class="lg"> — Portail</span><span class="ver" title="Version de cette page">bêta 0.31</span><span class="inv" hidden>(invité)</span></h1><div class="sub" id="sous-titre">Connexion requise</div></div>
   <button class="etat" id="etat" type="button" hidden></button>
  </div>
  <div class="barre" id="barre" hidden>
-  <select id="tri" aria-label="Trier">
+  <select id="tri" aria-label="Trier" autocomplete="off">
    <option value="gain">Trier : gain par $ engagé ↓</option>
    <option value="ecartC">Écart C ↓ (potentiel)</option>
    <option value="debourse">Déboursé C ↑ (retrait d'équité d'abord)</option>
@@ -814,11 +814,12 @@ async function chargerNotes() {
   majNotes();
   apresLectureStatuts(avant);
 }
-// Les statuts viennent d'être lus : les pastilles se recomptent. Sous le filtre « nouvelles », la liste est
-// refaite seulement si l'état de lecture a changé (jamais pendant une frappe).
+// Les statuts viennent d'être lus : les pastilles se recomptent. Depuis la bêta 0.29, TOUS les filtres dépendent
+// des statuts (écartées, archivées) : à la première lecture, la liste est refaite, sinon une fiche « Écarté »
+// restait affichée sous « actives » jusqu'au premier clic (constat de François, 30 nov.). Jamais pendant une frappe.
 function apresLectureStatuts(avant) {
   if (!donnees || INVITE) return;
-  if (filtre === "nouvelles" && avant !== notesEtat && !enFrappe()) afficherCartes(); else majPuces();
+  if (avant !== notesEtat && !enFrappe()) afficherCartes(); else majPuces();
 }
 
 function planifierNote(id, delai) {
@@ -1338,6 +1339,7 @@ $("btn-connexion").addEventListener("click", () => (jeton ? charger() : connecte
 $("btn-autre-compte").addEventListener("click", () => { oublierJeton(); memoriserCompte(""); connecter(true); });
 document.addEventListener("click", renouveler, true);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) planifierRenouvellement(); });
+$("tri").value = "gain"; // le navigateur ne doit pas ressortir l'ancien tri après un rechargement
 $("tri").addEventListener("change", afficherCartes);
 $("kpis").addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("[data-filtre]"); if (b) choisirFiltre(b.dataset.filtre); });
 $("btn-secteur").addEventListener("click", () => ouvrirSecteurs($("liste-secteur").hidden));
