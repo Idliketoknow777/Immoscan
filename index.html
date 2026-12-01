@@ -1032,37 +1032,69 @@ async function handleEvalWeb(id){
   }
 }
 
-// Fiche EvalWeb détaillée : affiche tout ce que le rôle (données ouvertes) a retourné,
-// et ouvre la fiche complète de la Ville (recherche par matricule, protégée par reCAPTCHA)
-function openEvalDetail(id){
-  const p=prosp().find(x=>x.id===id); if(!p||!p.evalwebResult) return;
-  const r=p.evalwebResult;
-  const m=String(r.matricule||'');
-  const parts=m.split('-'); // division-secteur-emplacement-cav-bâtiment-local
-  const row=(l,v)=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)"><span style="color:var(--muted);font-size:12px">${l}</span><span style="font-size:13px;font-weight:600;text-align:right">${esc(v==null||v===''?'—':String(v))}</span></div>`;
-  const num=v=>v==null||v===''?null:Number(v).toLocaleString('fr-CA');
-  let ov=document.getElementById('evalDetail'); if(ov) ov.remove();
-  ov=document.createElement('div'); ov.id='evalDetail';
-  ov.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center';
-  ov.innerHTML=`<div style="background:var(--s1);border:1px solid var(--border);border-radius:16px 16px 0 0;width:100%;max-width:520px;max-height:85vh;overflow:auto;padding:18px 18px 26px">
-    <div style="display:flex;align-items:center;margin-bottom:8px"><b style="font-size:15px">🏛️ Évaluation foncière</b><button id="evdClose" style="margin-left:auto;background:none;border:0;color:var(--text);font-size:20px">✕</button></div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(p.address||p.title||'')}</div>
-    ${row('Valeur au rôle',fmtMoney(r.valeurRole))}
+// Fiche EvalWeb détaillée : tout ce que les données ouvertes de la Ville fournissent,
+// avec historique des valeurs, taxes de l'année, bouton Actualiser et bouton PDF
+function evalDetailHtml(p){
+  const r=p.evalwebResult||{};
+  const num=v=>v==null||v===''||isNaN(Number(v))?null:Number(v).toLocaleString('fr-CA');
+  const row=(l,v)=>`<tr><td class="l">${l}</td><td class="v">${esc(v==null||v===''?'—':String(v))}</td></tr>`;
+  const money=v=>v==null||v===''?'—':fmtMoney(v);
+  const hist=(r.historique||[]);
+  const histRows=hist.map((h,i)=>{const prev=hist[i+1];const pct=prev&&prev.valeur?((h.valeur-prev.valeur)/prev.valeur*100):null;
+    return `<tr><td class="l">${h.annee}</td><td class="v">${money(h.valeur)}${pct==null?'':` <span class="d">${pct>=0?'+':''}${pct.toFixed(1)} %</span>`}</td></tr>`}).join('');
+  const taxRows=(r.taxesDetail||[]).map(t=>`<tr><td class="l">${esc(t.libelle.toLowerCase())}</td><td class="v">${money(t.montant)}</td></tr>`).join('');
+  return `
+  <h2>🏛️ Évaluation foncière</h2>
+  <div class="addr">${esc(p.address||p.title||'')}</div>
+  <h3>Identification</h3><table>
+    ${row('Valeur au rôle'+(r.anneeRole?' '+r.anneeRole:''),money(r.valeurRole))}
     ${row('N° de compte foncier',r.noCompte)}
     ${row('Matricule',r.matricule)}
     ${row('Utilisation',r.usage)}
-    ${row('Nombre de logements',r.nombreLogements)}
+    ${row('Catégorie',r.categorie)}
+  </table>
+  <h3>Bâtiment et terrain</h3><table>
+    ${row('Année de construction',r.anneeConstruction)}
+    ${row('Étages',r.etages)}
+    ${row('Logements',r.nombreLogements)}
     ${row('Superficie du terrain',num(r.superficieTerrain)?num(r.superficieTerrain)+' m²':null)}
     ${row('Aire du bâtiment',num(r.superficieBatiment)?num(r.superficieBatiment)+' m²':null)}
-    <button id="evdFull" style="margin-top:16px;width:100%;padding:13px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-weight:700;font-size:14px">📄 Fiche complète de la Ville</button>
-    <div style="font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5">Le matricule est copié. Sur le site de la Ville : « Par matricule » → Suivant → division <b>${esc(parts[0]||'')}</b>, secteur <b>${esc(parts[1]||'')}</b>, emplacement <b>${esc(parts[2]||'')}</b>. Pour un PDF : menu du navigateur → Partager → Imprimer → Enregistrer en PDF.</div>
+  </table>
+  ${hist.length?`<h3>Valeur au rôle par année</h3><table>${histRows}</table>`:''}
+  ${taxRows?`<h3>Taxes municipales ${r.taxesAnnee||''}</h3><table>${taxRows}<tr class="t"><td class="l">Total</td><td class="v">${money(r.taxesTotal)}</td></tr></table>`:''}
+  <div class="src">Source : données ouvertes de la Ville de Montréal (rôle d'évaluation et imposition). Propriétaire, n° de lot et répartition terrain/bâtiment : non publiés en données ouvertes.</div>`;
+}
+const EVAL_CSS=`h2{font-size:16px;margin:0 0 4px}h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:16px 0 4px;opacity:.7}
+.addr{font-size:12px;opacity:.7;margin-bottom:4px}table{width:100%;border-collapse:collapse}
+td{padding:6px 0;border-bottom:1px solid rgba(128,128,128,.25);font-size:13px;vertical-align:top}
+td.l{opacity:.75;padding-right:10px}td.v{text-align:right;font-weight:600}tr.t td{font-weight:800;border-bottom:0}
+.d{font-weight:400;opacity:.65;font-size:11px}.src{font-size:10px;opacity:.6;margin-top:14px;line-height:1.4}`;
+
+function openEvalDetail(id){
+  const p=prosp().find(x=>x.id===id); if(!p||!p.evalwebResult) return;
+  let ov=document.getElementById('evalDetail'); if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='evalDetail';
+  ov.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center';
+  const btn='flex:1;padding:12px;border:0;border-radius:12px;font-weight:700;font-size:14px';
+  ov.innerHTML=`<style>#evalDetail ${EVAL_CSS.replace(/}(?=.)/g,'} #evalDetail ')}</style>
+  <div style="background:var(--s1);color:var(--text);border:1px solid var(--border);border-radius:16px 16px 0 0;width:100%;max-width:520px;max-height:88vh;overflow:auto;padding:18px 18px 24px;position:relative">
+    <button id="evdClose" style="position:absolute;right:14px;top:12px;background:none;border:0;color:var(--text);font-size:20px">✕</button>
+    ${evalDetailHtml(p)}
+    <div style="display:flex;gap:8px;margin-top:16px">
+      <button id="evdPdf" style="${btn};background:var(--accent);color:#fff">🖨️ PDF</button>
+      <button id="evdRefresh" style="${btn};background:var(--s2);color:var(--text);border:1px solid var(--border)">🔄 Actualiser</button>
+    </div>
   </div>`;
   document.body.appendChild(ov);
   ov.addEventListener('click',e=>{if(e.target===ov)ov.remove()});
   ov.querySelector('#evdClose').onclick=()=>ov.remove();
-  ov.querySelector('#evdFull').onclick=()=>{
-    try{navigator.clipboard&&navigator.clipboard.writeText(m)}catch(e){}
-    window.open('https://montreal.ca/role-evaluation-fonciere','_blank');
+  ov.querySelector('#evdRefresh').onclick=async()=>{ov.remove();await handleEvalWeb(id);openEvalDetail(id);};
+  ov.querySelector('#evdPdf').onclick=()=>{
+    const w=window.open('','_blank');
+    if(!w){showToast('Autorise les fenêtres pour faire le PDF');return;}
+    const titre='Evaluation - '+(p.address||p.title||'immeuble');
+    w.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(titre)}</title><style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#111;max-width:640px;margin:20px auto;padding:0 16px}${EVAL_CSS}</style></head><body>${evalDetailHtml(p)}<div class="src">Imprimé depuis ImmoScan le ${new Date().toLocaleDateString('fr-CA')}</div><script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>`);
+    w.document.close();
   };
 }
 
