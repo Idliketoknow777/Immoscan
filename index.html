@@ -870,7 +870,7 @@ function renderProsp(){
       ${notes.length?`<div class="prosp-notes">${notes.map((n,i)=>`<div class="pnote"><span class="pnote-ico">🎤</span><span class="pnote-txt">${esc(n)}</span><button class="pnote-del" data-noteidx="${i}" title="Supprimer cette note">✕</button></div>`).join('')}</div>`:''}
       <div class="prosp-checklist">
         ${p.evalwebResult
-  ?`<div class="pc-item checked" style="flex-direction:column;gap:2px;cursor:default;align-items:center;min-height:44px;justify-content:center"><span style="font-size:11px;font-weight:700">🏛️ ${fmtMoney(p.evalwebResult.valeurRole)}</span><span style="font-size:9px;opacity:.7">${esc(p.evalwebResult.noCompte||'—')}</span></div>`
+  ?`<button class="pc-item checked" data-evaldetail="1" style="flex-direction:column;gap:2px;align-items:center;min-height:44px;justify-content:center"><span style="font-size:11px;font-weight:700">🏛️ ${fmtMoney(p.evalwebResult.valeurRole)}</span><span style="font-size:9px;opacity:.7">Voir la fiche ›</span></button>`
   :`<button class="pc-item" data-evalweb="1"><span class="pc-ico">🏛️</span>EvalWeb</button>`}
         <a class="pc-item ${p.checks.registre?'checked':''}" href="${regUrl}" target="_blank" data-check="registre"><span class="pc-ico">📋</span>Registre${p.checks.registre?' ✓':''}</a>
         ${p.zonageResult
@@ -906,6 +906,9 @@ function renderProsp(){
   }));
   el.querySelectorAll('[data-evalweb]').forEach(b=>b.addEventListener('click',()=>{
     handleEvalWeb(b.closest('.prosp-card').dataset.id);
+  }));
+  el.querySelectorAll('[data-evaldetail]').forEach(b=>b.addEventListener('click',()=>{
+    openEvalDetail(b.closest('.prosp-card').dataset.id);
   }));
   // Status buttons
   el.querySelectorAll('.psr-btn').forEach(b=>b.addEventListener('click',()=>{
@@ -1022,10 +1025,45 @@ async function handleEvalWeb(id){
     const data=await r.json();
     if(!r.ok||data.error) throw new Error(data.error||'Erreur');
     updateProsp(id,{evalwebResult:data,checks:{...p.checks,evalweb:true}});
+    renderProsp();
     showToast('Évaluation chargée ✓');
   }catch(e){
     showToast('Erreur EvalWeb: '+e.message);
   }
+}
+
+// Fiche EvalWeb détaillée : affiche tout ce que le rôle (données ouvertes) a retourné,
+// et ouvre la fiche complète de la Ville (recherche par matricule, protégée par reCAPTCHA)
+function openEvalDetail(id){
+  const p=prosp().find(x=>x.id===id); if(!p||!p.evalwebResult) return;
+  const r=p.evalwebResult;
+  const m=String(r.matricule||'');
+  const parts=m.split('-'); // division-secteur-emplacement-cav-bâtiment-local
+  const row=(l,v)=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)"><span style="color:var(--muted);font-size:12px">${l}</span><span style="font-size:13px;font-weight:600;text-align:right">${esc(v==null||v===''?'—':String(v))}</span></div>`;
+  const num=v=>v==null||v===''?null:Number(v).toLocaleString('fr-CA');
+  let ov=document.getElementById('evalDetail'); if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='evalDetail';
+  ov.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center';
+  ov.innerHTML=`<div style="background:var(--s1);border:1px solid var(--border);border-radius:16px 16px 0 0;width:100%;max-width:520px;max-height:85vh;overflow:auto;padding:18px 18px 26px">
+    <div style="display:flex;align-items:center;margin-bottom:8px"><b style="font-size:15px">🏛️ Évaluation foncière</b><button id="evdClose" style="margin-left:auto;background:none;border:0;color:var(--text);font-size:20px">✕</button></div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(p.address||p.title||'')}</div>
+    ${row('Valeur au rôle',fmtMoney(r.valeurRole))}
+    ${row('N° de compte foncier',r.noCompte)}
+    ${row('Matricule',r.matricule)}
+    ${row('Utilisation',r.usage)}
+    ${row('Nombre de logements',r.nombreLogements)}
+    ${row('Superficie du terrain',num(r.superficieTerrain)?num(r.superficieTerrain)+' m²':null)}
+    ${row('Aire du bâtiment',num(r.superficieBatiment)?num(r.superficieBatiment)+' m²':null)}
+    <button id="evdFull" style="margin-top:16px;width:100%;padding:13px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-weight:700;font-size:14px">📄 Fiche complète de la Ville</button>
+    <div style="font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5">Le matricule est copié. Sur le site de la Ville : « Par matricule » → Suivant → division <b>${esc(parts[0]||'')}</b>, secteur <b>${esc(parts[1]||'')}</b>, emplacement <b>${esc(parts[2]||'')}</b>. Pour un PDF : menu du navigateur → Partager → Imprimer → Enregistrer en PDF.</div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener('click',e=>{if(e.target===ov)ov.remove()});
+  ov.querySelector('#evdClose').onclick=()=>ov.remove();
+  ov.querySelector('#evdFull').onclick=()=>{
+    try{navigator.clipboard&&navigator.clipboard.writeText(m)}catch(e){}
+    window.open('https://montreal.ca/role-evaluation-fonciere','_blank');
+  };
 }
 
 // ═══════════════ MAP ADJUSTMENT ═══════════════
