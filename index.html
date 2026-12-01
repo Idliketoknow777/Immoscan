@@ -1032,6 +1032,98 @@ async function handleEvalWeb(id){
   }
 }
 
+// ═══════════════ POTENTIEL : GRILLE DE ZONAGE × RÔLE ═══════════════
+// La grille (PDF de la Ville) est lue une fois par zone par Claude (clé des Réglages),
+// puis gardée dans une clé séparée imsc_grilles (n'affecte pas les autres données).
+const grilles=()=>{try{return JSON.parse(localStorage.getItem('imsc_grilles')||'{}')}catch{return{}}};
+const saveGrille=(lien,g)=>{const all=grilles();all[lien]=g;try{localStorage.setItem('imsc_grilles',JSON.stringify(all))}catch(e){}};
+
+async function lireGrille(lien){
+  const deja=grilles()[lien]; if(deja) return deja;
+  const apiKey=cfg().anthropic; if(!apiKey) throw new Error('Ajoute ta clé Anthropic dans Réglages');
+  const r=await fetch(ZONAGE_WORKER_URL+'?pdf='+encodeURIComponent(lien));
+  if(!r.ok) throw new Error('Grille introuvable');
+  const buf=new Uint8Array(await r.arrayBuffer());
+  let bin='';for(let i=0;i<buf.length;i+=0x8000)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+0x8000));
+  const b64=btoa(bin);
+  const consigne=`Voici la grille des usages et normes d'une zone d'un arrondissement de Montréal.
+Extrais UNIQUEMENT ce qui est écrit dans la grille. Si une valeur est absente, vide ou « - », mets null. N'invente rien.
+Pour logementsMax : déduis-le des catégories d'habitation permises selon la nomenclature montréalaise (H.1 = 1 logement, H.2 = 2, H.3 = 3, H.4 = 4 à 8, H.5 = 8 à 12, H.6 = 12 à 36, H.7 = 36 et plus ; une notation comme H.1-3 veut dire H.1 à H.3). Si une limite chiffrée de logements figure dans la grille, elle a priorité. Mets 9999 pour « 36 et plus ». null si aucune habitation.
+Réponds en JSON valide seulement, sans texte autour :
+{"zone":"","usages":["codes tels qu'écrits"],"usagesTexte":"résumé court en français","logementsMin":null,"logementsMax":null,"etagesMin":null,"etagesMax":null,"hauteurMinM":null,"hauteurMaxM":null,"implantationMinPct":null,"implantationMaxPct":null,"densiteMin":null,"densiteMax":null,"marges":"résumé court ou null","piia":false,"notes":"notes particulières de la grille ou null"}`;
+  const resp=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:1500,messages:[{role:'user',content:[{type:'document',source:{type:'base64',media_type:'application/pdf',data:b64}},{type:'text',text:consigne}]}]})});
+  const data=await resp.json();
+  if(!resp.ok) throw new Error(data.error?.message||'Erreur API Claude');
+  const txt=(data.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
+  const g=extractJson(txt); if(!g) throw new Error('Grille illisible');
+  g.lien=lien; g.luLe=new Date().toISOString().slice(0,10);
+  saveGrille(lien,g); return g;
+}
+
+function calcPotentiel(r,g){
+  const n=v=>v==null||v===''||isNaN(Number(v))?null:Number(v);
+  const terrain=n(r.superficieTerrain), aire=n(r.superficieBatiment), et=n(r.etages), logs=n(r.nombreLogements);
+  const emprise=aire&&et?aire/et:null;
+  const tauxAct=emprise&&terrain?emprise/terrain*100:null;
+  let plancherMax=null, base='';
+  if(n(g.densiteMax)&&terrain){plancherMax=n(g.densiteMax)*terrain;base='densité max × terrain';}
+  else if(n(g.etagesMax)&&n(g.implantationMaxPct)&&terrain){plancherMax=terrain*n(g.implantationMaxPct)/100*n(g.etagesMax);base='implantation max × étages max';}
+  else if(n(g.etagesMax)&&emprise){plancherMax=emprise*n(g.etagesMax);base='emprise actuelle × étages max';}
+  const out={etagesAjout:n(g.etagesMax)!=null&&et!=null?n(g.etagesMax)-et:null,
+    tauxAct, implRestantePct:tauxAct!=null&&n(g.implantationMaxPct)!=null?n(g.implantationMaxPct)-tauxAct:null,
+    plancherMax, base, plancherSup:plancherMax!=null&&aire!=null?plancherMax-aire:null,
+    logsZonage:n(g.logementsMax), logsSurface:plancherMax?Math.floor(plancherMax/70):null, alertes:[]};
+  if(et!=null&&n(g.etagesMax)!=null&&et>n(g.etagesMax)) out.alertes.push('Hauteur actuelle au-dessus du maximum : droits acquis probables');
+  if(logs!=null&&n(g.logementsMax)!=null&&logs>n(g.logementsMax)) out.alertes.push('Plus de logements que la grille permet : droits acquis probables');
+  if(tauxAct!=null&&n(g.implantationMaxPct)!=null&&tauxAct>n(g.implantationMaxPct)) out.alertes.push('Implantation actuelle au-dessus du maximum');
+  if(logs!=null&&n(g.logementsMin)!=null&&logs<n(g.logementsMin)) out.alertes.push('Moins de logements que le minimum de la zone');
+  if(g.piia) out.alertes.push('Travaux soumis au PIIA (approbation du comité)');
+  return out;
+}
+
+function potentielHtml(p){
+  const r=p.evalwebResult||{}; const z=p.zonageResult;
+  const g=z&&z.lien?grilles()[z.lien]:null;
+  if(!g) return `<h3>Potentiel (zonage)</h3><div class="pot-vide">${z?'Zone '+esc(z.zone)+' — grille pas encore lue.':'Zonage pas encore cherché.'}</div><button class="pot-go" data-potentiel="1">📐 Analyser le potentiel</button>`;
+  const P=calcPotentiel(r,g);
+  const m2=v=>v==null?'—':Math.round(v).toLocaleString('fr-CA')+' m²';
+  const pct=v=>v==null?'—':v.toFixed(0)+' %';
+  const rng=(a,b,u='')=>a==null&&b==null?'—':(a!=null?a:'—')+' à '+(b!=null?(b===9999?'36 +':b):'—')+u;
+  const row=(l,v)=>`<tr><td class="l">${l}</td><td class="v">${esc(String(v))}</td></tr>`;
+  const sig=v=>v==null?'—':(v>0?'+':'')+v;
+  return `<h3>Zonage — zone ${esc(g.zone||z.zone)}</h3><table>
+    ${row('Usages permis',(g.usages||[]).join(', ')||'—')}
+    ${g.usagesTexte?row('',g.usagesTexte):''}
+    ${row('Logements',rng(g.logementsMin,g.logementsMax))}
+    ${row('Étages',rng(g.etagesMin,g.etagesMax))}
+    ${row('Hauteur',rng(g.hauteurMinM,g.hauteurMaxM,' m'))}
+    ${row('Taux d\'implantation',rng(g.implantationMinPct,g.implantationMaxPct,' %'))}
+    ${row('Densité (COS)',rng(g.densiteMin,g.densiteMax))}
+    ${g.marges?row('Marges',g.marges):''}
+  </table>
+  <h3>Potentiel estimé</h3><table>
+    ${row('Étages ajoutables',sig(P.etagesAjout))}
+    ${row('Implantation actuelle ≈',pct(P.tauxAct))}
+    ${row('Implantation restante',P.implRestantePct==null?'—':pct(P.implRestantePct))}
+    ${row('Plancher maximal ≈',m2(P.plancherMax)+(P.base?' ('+P.base+')':''))}
+    ${row('Plancher additionnel ≈',P.plancherSup==null?'—':(P.plancherSup>0?'+':'')+m2(P.plancherSup))}
+    ${row('Logements max (zonage)',P.logsZonage==null?'—':(P.logsZonage===9999?'36 et plus':P.logsZonage))}
+    ${row('Logements ≈ (70 m²/log.)',P.logsSurface??'—')}
+  </table>
+  ${P.alertes.length?`<div class="pot-al">${P.alertes.map(a=>'⚠️ '+esc(a)).join('<br>')}</div>`:''}
+  ${g.notes?`<div class="src">Note de la grille : ${esc(g.notes)}</div>`:''}
+  <div class="src">Estimation à partir de la grille (lue par Claude le ${esc(g.luLe||'')}) et des superficies du rôle. L'emprise est estimée par aire ÷ étages. À valider au règlement : marges, stationnement, verdissement, PIIA, dérogations. <a href="${esc(g.lien)}" target="_blank">Ouvrir la grille</a></div>`;
+}
+
+async function analyserPotentiel(id){
+  let p=prosp().find(x=>x.id===id); if(!p) return;
+  if(!p.zonageResult){ await handleZonage(id); p=prosp().find(x=>x.id===id); if(!p||!p.zonageResult) return; }
+  showToast('Lecture de la grille de zonage…');
+  try{ await lireGrille(p.zonageResult.lien); showToast('Grille lue ✓'); }
+  catch(e){ showToast('⚠️ '+e.message); }
+}
+
 // Fiche EvalWeb détaillée : tout ce que les données ouvertes de la Ville fournissent,
 // avec historique des valeurs, taxes de l'année, bouton Actualiser et bouton PDF
 function evalDetailHtml(p){
@@ -1063,13 +1155,17 @@ function evalDetailHtml(p){
   </table>
   ${hist.length?`<h3>Valeur au rôle par année</h3><table>${histRows}</table>`:''}
   ${taxRows?`<h3>Taxes municipales ${r.taxesAnnee||''}</h3><table>${taxRows}<tr class="t"><td class="l">Total</td><td class="v">${money(r.taxesTotal)}</td></tr></table>`:''}
+  ${potentielHtml(p)}
   <div class="src">Source : données ouvertes de la Ville de Montréal (rôle d'évaluation et imposition). N° de lot : cadastre rénové (carte de la Ville). Propriétaire, date d'inscription et répartition terrain/bâtiment : non publiés en données ouvertes.</div>`;
 }
 const EVAL_CSS=`h2{font-size:16px;margin:0 0 4px}h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:16px 0 4px;opacity:.7}
 .addr{font-size:12px;opacity:.7;margin-bottom:4px}table{width:100%;border-collapse:collapse}
 td{padding:6px 0;border-bottom:1px solid rgba(128,128,128,.25);font-size:13px;vertical-align:top}
 td.l{opacity:.75;padding-right:10px}td.v{text-align:right;font-weight:600}tr.t td{font-weight:800;border-bottom:0}
-.d{font-weight:400;opacity:.65;font-size:11px}.src{font-size:10px;opacity:.6;margin-top:14px;line-height:1.4}`;
+.d{font-weight:400;opacity:.65;font-size:11px}.src{font-size:10px;opacity:.6;margin-top:14px;line-height:1.4}
+.pot-vide{font-size:12px;opacity:.7;margin:4px 0 8px}.pot-go{width:100%;padding:11px;border-radius:12px;border:1px dashed currentColor;background:none;color:inherit;font-weight:700;font-size:13px}
+.pot-al{margin-top:10px;font-size:12px;line-height:1.6;background:rgba(248,113,113,.12);border-radius:8px;padding:8px 10px}
+@media print{.pot-go{display:none}}`;
 
 function openEvalDetail(id){
   const p=prosp().find(x=>x.id===id); if(!p||!p.evalwebResult) return;
@@ -1090,6 +1186,8 @@ function openEvalDetail(id){
   ov.addEventListener('click',e=>{if(e.target===ov)ov.remove()});
   ov.querySelector('#evdClose').onclick=()=>ov.remove();
   ov.querySelector('#evdRefresh').onclick=async()=>{ov.remove();await handleEvalWeb(id);openEvalDetail(id);};
+  const pg=ov.querySelector('[data-potentiel]');
+  if(pg) pg.onclick=async()=>{pg.disabled=true;pg.textContent='⏳ Lecture de la grille…';await analyserPotentiel(id);ov.remove();openEvalDetail(id);};
   ov.querySelector('#evdPdf').onclick=()=>{
     const w=window.open('','_blank');
     if(!w){showToast('Autorise les fenêtres pour faire le PDF');return;}
